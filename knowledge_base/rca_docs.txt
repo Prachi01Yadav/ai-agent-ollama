@@ -1,0 +1,49 @@
+ROOT CAUSE ANALYSIS REPORTS
+
+RCA-2026-001: Order API outage
+Date: 12 March 2026. Severity: SEV1. Duration: 47 minutes.
+Impact: About 3,200 order requests failed.
+Root cause: The PostgreSQL connection pool was exhausted because a new report query held connections for over 40 seconds.
+Detection: Latency alert.
+Resolution: Rolled back the release.
+Actions: Added a 5-second query timeout and moved reports to a read replica.
+
+RCA-2026-002: Duplicate payment charges
+Date: 8 June 2026. Severity: SEV1. Duration: 2 hours 10 minutes.
+Impact: 118 customers were charged twice. All were refunded within 48 hours.
+Root cause: Redis idempotency keys expired after 60 seconds, shorter than the client retry window.
+Detection: Customer support tickets.
+Resolution: Increased key expiry to 24 hours.
+Actions: Added a unique database constraint on payment reference and an alert for duplicate charges.
+
+RCA-2026-003: Delayed order emails
+Date: 19 September 2026. Severity: SEV2. Duration: 3 hours 25 minutes.
+Impact: About 9,000 confirmation emails were delayed. None were lost.
+Root cause: A malformed message made the Notification Service consumer crash repeatedly, blocking a Kafka partition.
+Detection: Consumer lag alert.
+Resolution: Skipped the bad message and restarted the consumer.
+Actions: Added a dead-letter queue and message schema validation.ROOT CAUSE ANALYSIS REPORTS
+
+RCA-2026-001: Order API outage
+Date: 12 March 2026. Severity: SEV1. Duration: 47 minutes.
+Impact: About 3,200 order requests failed.
+Root cause: The PostgreSQL connection pool was exhausted because a new report query held connections for over 40 seconds.
+Detection: Latency alert.
+Resolution: Rolled back the release.
+Actions: Added a 5-second query timeout and moved reports to a read replica.
+
+RCA-2026-002: Duplicate payment charges
+Date: 8 June 2026. Severity: SEV1. Duration: 2 hours 10 minutes.
+Impact: 118 customers were charged twice. All were refunded within 48 hours.
+Root cause: Redis idempotency keys expired after 60 seconds, shorter than the client retry window.
+Detection: Customer support tickets.
+Resolution: Increased key expiry to 24 hours.
+Actions: Added a unique database constraint on payment reference and an alert for duplicate charges.
+
+RCA-2026-003: Delayed order emails
+Date: 19 September 2026. Severity: SEV2. Duration: 3 hours 25 minutes.
+Impact: About 9,000 confirmation emails were delayed. None were lost.
+Root cause: A malformed message made the Notification Service consumer crash repeatedly, blocking a Kafka partition.
+Detection: Consumer lag alert.
+Resolution: Skipped the bad message and restarted the consumer.
+Actions: Added a dead-letter queue and message schema validation.

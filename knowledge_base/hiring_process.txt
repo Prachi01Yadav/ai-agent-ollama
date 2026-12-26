@@ -1,0 +1,27 @@
+HIRING PROCESS (HR-002)
+
+STAGES FOR ENGINEERING ROLES
+1. Resume screening by Talent Acquisition, within 5 working days.
+2. Online coding test, 90 minutes, passing score 65%.
+3. Technical interview 1: data structures and problem solving, 60 minutes.
+4. Technical interview 2: system design, 60 minutes. Skipped for freshers.
+5. Hiring manager round, 45 minutes.
+6. HR discussion, 30 minutes.
+
+NON-ENGINEERING ROLES
+Resume screening, a role-specific assignment, the hiring manager round and the HR discussion.
+
+OFFERS
+Offers are sent within 3 working days of the final round and stay valid for 7 days.
+
+BACKGROUND VERIFICATION
+Covers education, previous employment and identity. It must be completed within 21 days of joining.
+
+REFERRALS
+The referral bonus is INR 40,000 for engineering roles and INR 20,000 for other roles, paid after the new hire completes 6 months.
+
+REAPPLYING
+Rejected candidates may reapply after 6 months.
+
+ONBOARDING
+New joiners receive a laptop on day 1, are assigned a buddy for 30 days, and must finish security training within the first week.

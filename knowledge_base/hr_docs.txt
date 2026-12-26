@@ -1,0 +1,23 @@
+NIMBUSWORKS TECHNOLOGIES - HR HANDBOOK (HR-001, effective 1 April 2026)
+(Fictional company, test data)
+
+COMPANY
+NimbusWorks is a software company headquartered in Hyderabad with about 420 employees. Its main product is OrderFlow, an order management platform.
+
+WORKING HOURS
+The standard week is 40 hours, Monday to Friday. Core hours are 11:00 AM to 4:00 PM IST.
+
+HYBRID WORK
+Employees work from the office at least 3 days a week. Tuesday and Thursday are mandatory office days. Fully remote work needs approval from the department head and HR.
+
+PROBATION AND NOTICE
+Probation lasts 6 months. Notice period is 30 days during probation and 60 days after confirmation.
+
+PAYROLL
+Salaries are credited on the last working day of each month. Payslips are on the PeopleHub portal.
+
+PERFORMANCE REVIEWS
+Reviews happen twice a year, in April and October, on a 5-point rating scale. Salary revisions take effect in April.
+
+CODE OF CONDUCT
+Harassment and discrimination are not tolerated. Complaints go to hr@nimbusworks.example or the Internal Committee. Gifts from vendors above INR 2,000 must be declined.

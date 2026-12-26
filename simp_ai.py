@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from openai import OpenAI
 from dotenv import load_dotenv
 from tools import TOOLS, FUNCTION_NAME_TO_FUNCTION_MAP
@@ -6,6 +7,7 @@ import os
 from utilities.utilities import log
 from tools import run_tool
 
+# Load BASE_URL, API_KEY and MODEL from .env, so settings stay out of the code
 load_dotenv()
 
 client = OpenAI(
@@ -13,43 +15,126 @@ client = OpenAI(
     api_key=os.getenv("API_KEY"),
 )
 
+# The model remembers nothing between requests, so we send the whole history each time
 messages = []
 
 MAX_STEPS=5
 #Safety limit to avoid infinite loops in case of tool calling
-messages.append({"role": "system", "content": "You are a helpful assistant. Respond within 10 words always."})
+messages.append({"role": "system", "content": "You are a helpful assistant."})
 
+# Sends the history to the model and prints the reply as it arrives,
+# so the user does not wait for the whole answer.
+# Returns the full text (for history) and any tools the model wants to run.
+def stream_chat(messages):
+    
+    full_response=""
+    calls={}  # index -> tool call, because one reply can request several tools
+    label_printed=False
+    
+    
+    #Streaming started
+    
+    try:
+        stream = client.chat.completions.create(
+            model=os.getenv("MODEL"),
+            messages=messages,
+            tools=TOOLS,  # tells the model which tools it may ask for
+            stream=True,
+            reasoning_effort="none"
+        )
+        for chunk in stream:
+            # Some servers send chunks with no choices
+            if not chunk.choices:
+                continue
+            
+            delta=chunk.choices[0].delta  # only the new piece, not the whole reply
+            
+            if delta.content:
+                # Print the "Assistant:" label once, before the first piece of text
+                if not label_printed:
+                    print("\n🤖 Assistant: ", end="", flush=True)
+                    label_printed=True
+                print(delta.content, end="", flush=True)
+                full_response+=delta.content
+            
+            # A tool call can arrive split across chunks, so join the pieces by index
+            for tc in (delta.tool_calls or []):
+                obj = calls.setdefault(
+                    tc.index,
+                    SimpleNamespace(id=None, function=SimpleNamespace(name="", arguments="")),
+                )
+                if tc.id:
+                    obj.id = tc.id
+                if tc.function and tc.function.name:
+                    obj.function.name += tc.function.name
+                if tc.function and tc.function.arguments:
+                    obj.function.arguments += tc.function.arguments
+    except KeyboardInterrupt:
+        print("\nStreaming stopped by you.")
+        calls={} # reset calls if interrupted, so we don't try to run partial tool calls
+                
+    # Keep the tools in the order the model asked for them
+    tool_calls=[calls[key] for key in sorted(calls)]
+    return full_response,tool_calls
+
+
+
+
+# Converts our tool call objects into the dictionary format the API expects
+# when we send them back as part of the history
+def build_tool_calls_payload(tool_calls):
+    payload=[]
+    for tool_call in tool_calls:
+        payload.append({
+            "id": tool_call.id,
+            "type": "function",
+            "function": {
+                "name": tool_call.function.name,
+                "arguments": tool_call.function.arguments
+            }
+        })
+    return payload
+
+
+
+
+# Chat loop: one pass for each message from the user
 while True:
-    user_input=input("\nPrachi: ")
+    user_input=input("\n👧 Prachi: ")
 
     if user_input.lower() in ["exit", "quit"]:
         print("Exiting...")
         break
     messages.append({"role": "user", "content": user_input})
+    
     #Chained tool calling
+    # The model may need one tool's result before asking for the next one
     for step in range(MAX_STEPS):
-        responses=client.chat.completions.create(
-            model=os.getenv("MODEL"),
-            messages=messages,
-            tools=TOOLS
-        )
-        msg=responses.choices[0].message
-        if not msg.tool_calls:
-            break
-        log(f"Step {step+1}: model requested  {len(msg.tool_calls)} tool calls.")
-        messages.append(msg)
+        full_response,tool_calls=stream_chat(messages)
         
-        for tool_call in msg.tool_calls:
+        # No tool requested means this is the final answer
+        if not tool_calls:
+            break
+        log(f"Step {step+1}: model requested  {len(tool_calls)} tool calls.")
+        
+        # Record what the model asked for, so the results below can be matched to it
+        messages.append({
+            "role": "assistant",
+            "content": full_response,
+            "tool_calls": build_tool_calls_payload(tool_calls)
+        })
+        
+        # The model cannot run code itself, so we run each tool and send back the result
+        for tool_call in tool_calls:
             result=run_tool(tool_call)
             messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": str(result)})
-            
             
     else:
         #In python else after a for loop executes if the loop was not broken, meaning we reached MAX_STEPS
         messages.append({"role": "assistant", "content": "Reached maximum steps. Please refine your query."})
-        print("\nAssistant: Reached maximum steps. Please refine your query.")
+        print("\n🤖 Assistant: Reached maximum steps. Please refine your query.")
         continue
         
-    messages.append({"role": "assistant", "content": msg.content})  
-    
-    print(f"\nAssistant: {msg.content}")
+    # Save the final answer so follow-up questions have context
+    messages.append({"role": "assistant", "content": full_response})
+    print()

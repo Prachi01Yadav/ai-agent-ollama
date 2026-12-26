@@ -1,0 +1,25 @@
+ORDERFLOW TECHNICAL OVERVIEW (ENG-001)
+
+ARCHITECTURE
+OrderFlow has four services: API Gateway, Order Service (Java, Spring Boot), Payment Service (Java, Spring Boot) and Notification Service (Python, FastAPI).
+
+DATA STORES
+PostgreSQL 16 holds orders and payments. Redis holds cache and idempotency keys. Kafka carries events between services.
+
+API
+POST /api/v1/orders creates an order. GET /api/v1/orders/{id} fetches one. All requests need a JWT that expires after 15 minutes. Rate limit: 100 requests per minute per client.
+
+DEPLOYMENT
+Services run on Kubernetes. Releases go out on Tuesdays and Thursdays using canary deployment: 10% of traffic for 30 minutes, then 100%. No releases on Fridays. Rollback command: kubectl rollout undo deployment/<service-name>
+
+CODE REVIEW
+Every pull request needs 2 approvals and at least 80% test coverage.
+
+RELIABILITY
+Availability target is 99.9% per month. p95 API latency target is 300 ms.
+
+INCIDENT SEVERITY
+SEV1: full outage, respond within 15 minutes.
+SEV2: major feature broken, respond within 30 minutes.
+SEV3: minor issue, respond within 1 working day.
+An RCA is due within 5 working days for every SEV1 and SEV2.
