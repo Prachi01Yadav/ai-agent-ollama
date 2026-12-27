@@ -2,6 +2,7 @@ from datetime import datetime
 import requests
 import json
 import os
+from rag import search
 from utilities.utilities import log
 
 
@@ -32,6 +33,28 @@ def get_city_weather(city):
 
 def get_user_city():
     return "Bangalore"
+
+def search_knowledge_base(query):
+    #search(query,1)
+    results=search(query, top_k=3)
+    
+    log(f"📚 Knowledge Base Search: {query}")
+    
+    for r in results:
+        log(f"  {r['score']:.2f} - {r['source']} #{r['chunk_id']}")
+    
+    blocks=[]
+    for r in results:
+        sourceFileName=r['source']
+        chunkId=r['chunk_id']
+        chunkText=r['text']
+        
+        header=f"Source: {sourceFileName} | Chunk ID: {chunkId}"
+        block=f"{header}\n{chunkText}"
+        blocks.append(block)
+        
+    return "\n\n".join(blocks)
+    
 
 
 #TOOLS = [{}, {}, {}]
@@ -68,6 +91,23 @@ TOOLS = [
             "description": "Returns the city where the user lives. Use this when the user says 'my city', 'my Home', 'where I live' or 'my location' without naming the city.",
             "parameters": {"type": "object", "properties": {}},
         },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_knowledge_base",
+            "description": "Searches the company's knowledge base for relevant information based on the user's query.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The user's query to search in the knowledge base.",
+                    }
+                },
+                "required": ["query"]
+            },
+        },
     }
 ]
 
@@ -75,5 +115,6 @@ TOOLS = [
 FUNCTION_NAME_TO_FUNCTION_MAP = {
     "get_current_time" : get_current_time,
     "get_city_weather" : get_city_weather,
-    "get_user_city" : get_user_city
+    "get_user_city" : get_user_city,
+    "search_knowledge_base": search_knowledge_base,  # add this
 }
