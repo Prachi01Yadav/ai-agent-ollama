@@ -1,6 +1,6 @@
 # AI Agent with Ollama, ChromaDB RAG & FastMCP
 
-A local, privacy-first **AI Agent** built from scratch in Python using **Ollama** (OpenAI-compatible API), **ChromaDB** for Retrieval-Augmented Generation (RAG), and **FastMCP** (Model Context Protocol) for dynamic tool discovery — without relying on black-box agent frameworks like LangChain.
+A local, privacy-first **AI Agent** built from scratch in Python using **Ollama** (OpenAI-compatible API), **ChromaDB** for Retrieval-Augmented Generation (RAG), and **FastMCP** (Model Context Protocol) for dynamic tool discovery.
 
 ---
 
