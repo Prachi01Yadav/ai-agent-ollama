@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-CHAT_FOLDER = os.getenv("CHAT_FOLDER")
+CHAT_FOLDER = os.getenv("CHAT_FOLDER", "chats")
 
 
 # Save a chat. path=None means a brand new chat, so we create a file name.
@@ -34,8 +34,14 @@ def save_chat(path, messages):
 
 # Load one chat. Returns None if the file is missing, broken or not a chat.
 def load_chat(path):
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+        return None
 
     return data
 

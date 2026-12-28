@@ -1,97 +1,25 @@
-from datetime import datetime
-import requests
 import json
-import os
 from rag import search
 from utilities.utilities import log
 
 
-def run_tool(tool_call):
-    tool_name=tool_call.function.name
-    func_args={}
-    
-    try:
-        func_args=json.loads(tool_call.function.arguments or "{}")
-        log(f"Calling tool {tool_name} with arguments: {func_args}")
-        tool_function=FUNCTION_NAME_TO_FUNCTION_MAP[tool_name]
-        tool_response=tool_function(**func_args)
-    except Exception as e:
-        tool_response=f"Error calling tool {tool_name}: {str(e)}"
-    log(f"  Tool {tool_name} returned: {tool_response}")
-    
-    return str(tool_response)
-
-def get_current_time():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def get_city_weather(city):
-    url = f"https://wttr.in/{city}?format=3"
-    response = requests.get(url, timeout=10)
-    response.raise_for_status() #This will raise HTTPError if something goes wrong
-    return response.text
-
-def get_user_city():
-    return "Bangalore"
-
 def search_knowledge_base(query):
-    #search(query,1)
-    results=search(query, top_k=3)
-    
+    results = search(query, top_k=3)
+
     log(f"📚 Knowledge Base Search: {query}")
-    
     for r in results:
         log(f"  {r['score']:.2f} - {r['source']} #{r['chunk_id']}")
-    
-    blocks=[]
+
+    blocks = []
     for r in results:
-        sourceFileName=r['source']
-        chunkId=r['chunk_id']
-        chunkText=r['text']
-        
-        header=f"Source: {sourceFileName} | Chunk ID: {chunkId}"
-        block=f"{header}\n{chunkText}"
-        blocks.append(block)
-        
+        header = f"Source: {r['source']} | Chunk ID: {r['chunk_id']}"
+        blocks.append(f"{header}\n{r['text']}")
+
     return "\n\n".join(blocks)
-    
 
 
-#TOOLS = [{}, {}, {}]
-TOOLS = [
-    {
-        "type" : "function",
-        "function" : {
-            "name" : "get_current_time",
-            "description" : "Returns the current date and time as a formatted string.",
-            "parameters" : { "type" : "object", "properties" : {}},
-        },
-    },
-    {
-        "type" : "function",
-        "function" : {
-            "name" : "get_city_weather",
-            "description" : "Returns the current weather for a given city.",
-            "parameters" : {
-                "type" : "object",
-                "properties" : {
-                    "city" : {
-                        "type" : "string",
-                        "description" : "City to get the weather for.",
-                    }
-                },
-                "required": ["city"]
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_user_city",
-            "description": "Returns the city where the user lives. Use this when the user says 'my city', 'my Home', 'where I live' or 'my location' without naming the city.",
-            "parameters": {"type": "object", "properties": {}},
-        },
-    },
+# Local tools that run directly inside this process (not over MCP)
+LOCAL_TOOLS = [
     {
         "type": "function",
         "function": {
@@ -105,16 +33,69 @@ TOOLS = [
                         "description": "The user's query to search in the knowledge base.",
                     }
                 },
-                "required": ["query"]
+                "required": ["query"],
             },
         },
     }
 ]
 
-
-FUNCTION_NAME_TO_FUNCTION_MAP = {
-    "get_current_time" : get_current_time,
-    "get_city_weather" : get_city_weather,
-    "get_user_city" : get_user_city,
-    "search_knowledge_base": search_knowledge_base,  # add this
+LOCAL_TOOL_MAP = {
+    "search_knowledge_base": search_knowledge_base,
 }
+
+
+# Convert a FastMCP tool object into the dictionary format OpenAI/Ollama expects
+def mcp_tool_to_openai_schema(tool):
+    parameters = (
+        getattr(tool, "input_schema", None)
+        or getattr(tool, "inputSchema", None)
+        or {"type": "object", "properties": {}}
+    )
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description or "",
+            "parameters": parameters,
+        },
+    }
+
+
+# Extract plain text from an MCP tool result
+def mcp_result_to_text(result):
+    parts = []
+    for item in result.content:
+        if getattr(item, "type", None) == "text":
+            parts.append(item.text)
+    return "\n".join(parts).strip()
+
+
+# Ask the MCP server for its tools and combine them with our local tools
+async def load_all_tools(mcp_client):
+    mcp_tools = await mcp_client.list_tools()
+    mcp_schemas = [mcp_tool_to_openai_schema(t) for t in mcp_tools]
+    mcp_tool_names = {t.name for t in mcp_tools}
+    all_tools = LOCAL_TOOLS + mcp_schemas
+    return all_tools, mcp_tool_names
+
+
+# Run a tool call — routes to MCP server if it's an MCP tool, otherwise runs locally
+async def run_tool(tool_call, mcp_client, mcp_tool_names):
+    tool_name = tool_call.function.name
+
+    try:
+        func_args = json.loads(tool_call.function.arguments or "{}")
+        log(f"Calling tool {tool_name} with arguments: {func_args}")
+
+        if tool_name in mcp_tool_names:
+            result = await mcp_client.call_tool(tool_name, func_args)
+            tool_response = mcp_result_to_text(result)
+        elif tool_name in LOCAL_TOOL_MAP:
+            tool_response = LOCAL_TOOL_MAP[tool_name](**func_args)
+        else:
+            tool_response = f"Error: unknown tool '{tool_name}'"
+    except Exception as e:
+        tool_response = f"Error calling tool {tool_name}: {str(e)}"
+
+    log(f"  Tool {tool_name} returned: {tool_response}")
+    return str(tool_response)

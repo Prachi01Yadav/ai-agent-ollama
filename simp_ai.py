@@ -1,14 +1,16 @@
+import asyncio
 import json
-from types import SimpleNamespace
-from openai import OpenAI
-from dotenv import load_dotenv
-from tools import TOOLS, FUNCTION_NAME_TO_FUNCTION_MAP
 import os
+from pathlib import Path
+from types import SimpleNamespace
+from dotenv import load_dotenv
+from fastmcp import Client
+from openai import OpenAI
+from memory import list_chats, load_chat, save_chat
+from tools import load_all_tools, run_tool
 from utilities.utilities import log
-from tools import run_tool
-from memory import list_chats
-from memory import load_chat
-from memory import save_chat
+
+MCP_SERVER_PATH = Path("mcp_servers/utility_server.py")
 
 # Load BASE_URL, API_KEY and MODEL from .env, so settings stay out of the code
 load_dotenv()
@@ -44,7 +46,7 @@ SYSTEM_MESSAGE={
 # Sends the history to the model and prints the reply as it arrives,
 # so the user does not wait for the whole answer.
 # Returns the full text (for history) and any tools the model wants to run.
-def stream_chat(messages):
+def stream_chat(messages, tools):
     
     full_response=""
     calls={}  # index -> tool call, because one reply can request several tools
@@ -57,7 +59,7 @@ def stream_chat(messages):
         stream = client.chat.completions.create(
             model=os.getenv("MODEL"),
             messages=messages,
-            tools=TOOLS,  # tells the model which tools it may ask for
+            tools=tools,  # tells the model which tools it may ask for
             stream=True,
             reasoning_effort="none"
         )
@@ -113,128 +115,123 @@ def build_tool_calls_payload(tool_calls):
     return payload
 
 
-messages = [SYSTEM_MESSAGE]
-
-chat_file_path = None   # None means a new chat that is not saved yet
-
-
 # Print the saved chats as a numbered list
 def show_chats(chats):
-    chat_number = 1
-    for chat in chats:
-        title = chat["title"]
-        count = chat["count"]
-        updated = chat["updated"]
+    for chat_number, chat in enumerate(chats, start=1):
+        print(f"{chat_number}. {chat['title']} - {chat['count']} messages (Last updated: {chat['updated']})")
 
-        print(f"{chat_number}. {title} - {count} messages (Last updated: {updated})")
-        chat_number += 1
 
-#Before starting chat, offer the user to resume the last saved chat
+async def main():
+    messages = [SYSTEM_MESSAGE]
+    chat_file_path = None  # None means a new chat that is not saved yet
 
-# Before starting the chat, offer the user to resume the last message
-existing_chats = list_chats()
+    # Connect to the MCP server once at startup and discover its tools
+    async with Client(MCP_SERVER_PATH) as mcp_client:
+        all_tools, mcp_tool_names = await load_all_tools(mcp_client)
+        print(f"Loaded {len(all_tools)} tools ({len(mcp_tool_names)} MCP + {len(all_tools) - len(mcp_tool_names)} local).")
 
-if existing_chats:
-    last_chat = existing_chats[0]
-    answer = input(f"Continue your last chat \"{last_chat['title']}\"? (y/n): ")
+        # Before starting the chat, offer the user to resume the last saved chat
+        existing_chats = list_chats()
 
-    if answer == "y":
-        data = load_chat(last_chat["path"])
-        if data is not None:
-            messages = [SYSTEM_MESSAGE] + data["messages"]
-            chat_file_path = last_chat["path"]
-            print(f"Resumed: {last_chat['title']} ({len(data['messages'])} messages)")
-        
+        if existing_chats:
+            last_chat = existing_chats[0]
+            answer = input(f"Continue your last chat \"{last_chat['title']}\"? (y/n): ")
 
-# Chat loop: one pass for each message from the user
-while True:
-    user_input=input("\n👧 Prachi: ")
+            if answer.strip().lower() == "y":
+                data = load_chat(last_chat["path"])
+                if data is not None:
+                    messages = [SYSTEM_MESSAGE] + data["messages"]
+                    chat_file_path = last_chat["path"]
+                    print(f"Resumed: {last_chat['title']} ({len(data['messages'])} messages)")
 
-    if user_input.lower() in ["exit", "quit","Bye"]:
-        print("Exiting...")
-        break
-    
-    # Now, user can also give commands like /new , /chats, /resume, /NEW, /CHATS, /RESUME
+        # Chat loop: one pass for each message from the user
+        while True:
+            user_input = input("\n👧 Prachi: ")
 
-    command = user_input.strip().lower()
+            if user_input.strip().lower() in ["exit", "quit", "bye"]:
+                print("Exiting...")
+                break
 
-    if command == "/new":
-        messages = [SYSTEM_MESSAGE]
-        chat_file_path = None
-        print("Started a new chat. The old one is still saved.")
-        continue
+            command = user_input.strip().lower()
 
-    if command == "/chats":
-        chats = list_chats()
-        if chats:
-            show_chats(chats)
-        else:
-            print("No saved chats yet.")
-        continue
+            if command == "/new":
+                messages = [SYSTEM_MESSAGE]
+                chat_file_path = None
+                print("Started a new chat. The old one is still saved.")
+                continue
 
-    if command == "/resume":
-        chats = list_chats()
-        if not chats:
-            print("No chats to resume.")
-            continue
+            if command == "/chats":
+                chats = list_chats()
+                if chats:
+                    show_chats(chats)
+                else:
+                    print("No saved chats yet.")
+                continue
 
-        show_chats(chats)
-        choice = input("Enter the Chat number to resume (Press Enter to cancel): ")
-        choice = choice.strip()
+            if command == "/resume":
+                chats = list_chats()
+                if not chats:
+                    print("No chats to resume.")
+                    continue
 
-        if not choice:
-            continue
+                show_chats(chats)
+                choice = input("Enter the Chat number to resume (Press Enter to cancel): ")
+                choice = choice.strip()
 
-        if not choice.isdigit() or not (1 <= int(choice) <= len(chats)):
-            print("Cancelled. Invalid Choice.")
-            continue
+                if not choice:
+                    continue
 
-        picked_chat = chats[int(choice) - 1]
-        data = load_chat(picked_chat["path"])
-        if data is None:
-            print("That chat could not be loaded.")
-            continue
+                if not choice.isdigit() or not (1 <= int(choice) <= len(chats)):
+                    print("Cancelled. Invalid Choice.")
+                    continue
 
-        messages = [SYSTEM_MESSAGE] + data["messages"]
-        chat_file_path = picked_chat["path"]
-        print(f"Resumed: {picked_chat['title']} ({len(data['messages'])} messages)")
-        continue
-    
-    #Now user can also give commands like /new /resume,  etc
-    messages.append({"role": "user", "content": user_input})
-    
-    #Chained tool calling
-    # The model may need one tool's result before asking for the next one
-    for step in range(MAX_STEPS):
-        full_response,tool_calls=stream_chat(messages)
-        
-        # No tool requested means this is the final answer
-        if not tool_calls:
-            break
-        log(f"Step {step+1}: model requested  {len(tool_calls)} tool calls.")
-        
-        # Record what the model asked for, so the results below can be matched to it
-        messages.append({
-            "role": "assistant",
-            "content": full_response,
-            "tool_calls": build_tool_calls_payload(tool_calls)
-        })
-        
-        # The model cannot run code itself, so we run each tool and send back the result
-        for tool_call in tool_calls:
-            result=run_tool(tool_call)
-            messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": str(result)})
-            
-        else:
-            #In python else after a for loop executes if the loop was not broken, meaning we reached MAX_STEPS
-            messages.append({"role": "assistant", "content": "Reached maximum steps. Please refine your query."})
-            print("\n🤖 Assistant: Reached maximum steps. Please refine your query.")
-            chat_file_path = save_chat(chat_file_path, messages[1:])  # ADDED
-            continue
-        
-    # Save the final answer so follow-up questions have context
-    messages.append({"role": "assistant", "content": full_response})
-    chat_file_path = save_chat(chat_file_path, messages[1:])  # ADDED
-    print()
+                picked_chat = chats[int(choice) - 1]
+                data = load_chat(picked_chat["path"])
+                if data is None:
+                    print("That chat could not be loaded.")
+                    continue
+
+                messages = [SYSTEM_MESSAGE] + data["messages"]
+                chat_file_path = picked_chat["path"]
+                print(f"Resumed: {picked_chat['title']} ({len(data['messages'])} messages)")
+                continue
+
+            messages.append({"role": "user", "content": user_input})
+
+            # Chained tool calling: the model may need one tool's result before asking for the next
+            for step in range(MAX_STEPS):
+                full_response, tool_calls = stream_chat(messages, all_tools)
+
+                # No tool requested means this is the final answer
+                if not tool_calls:
+                    break
+                log(f"Step {step+1}: model requested {len(tool_calls)} tool calls.")
+
+                # Record what the model asked for, so the results below can be matched to it
+                messages.append({
+                    "role": "assistant",
+                    "content": full_response,
+                    "tool_calls": build_tool_calls_payload(tool_calls),
+                })
+
+                # Run each requested tool (MCP or local) and send back the result
+                for tool_call in tool_calls:
+                    result = await run_tool(tool_call, mcp_client, mcp_tool_names)
+                    messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": str(result)})
+            else:
+                # Runs only if the loop hit MAX_STEPS without breaking
+                messages.append({"role": "assistant", "content": "Reached maximum steps. Please refine your query."})
+                print("\n🤖 Assistant: Reached maximum steps. Please refine your query.")
+                chat_file_path = save_chat(chat_file_path, messages[1:])
+                continue
+
+            # Save the final answer so follow-up questions have context
+            messages.append({"role": "assistant", "content": full_response})
+            chat_file_path = save_chat(chat_file_path, messages[1:])
+            print()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
     
     
