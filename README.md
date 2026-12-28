@@ -10,149 +10,126 @@ A local, privacy-first **AI Agent** built from scratch in Python using **Ollama*
 
 ```mermaid
 flowchart TB
-    subgraph CLI["User & CLI Interface (simp_ai.py)"]
-        U["User Terminal Input"]
-        CMD["Slash Command Router<br/>(/new, /chats, /resume, exit)"]
-        OUT["Token-by-Token Stream Renderer"]
+    subgraph CLI["CLI Layer - simp_ai.py"]
+        U["User Terminal"]
+        CMD["Slash Commands<br/>/new, /chats, /resume"]
+        OUT["Streaming Output"]
     end
 
-    subgraph CORE["Agent Orchestration Core (simp_ai.py)"]
-        HIST["In-Memory Conversation State<br/>(SYSTEM_MESSAGE + messages[])"]
-        LOOP["Multi-Step Agent Loop<br/>(MAX_STEPS = 5 guard)"]
-        REASM["Streamed Tool-Call Delta Reassembler<br/>(joins split JSON chunks by index)"]
+    subgraph CORE["Agent Core - simp_ai.py"]
+        HIST["Conversation History<br/>messages list"]
+        LOOP["Agent Loop<br/>MAX_STEPS = 5"]
+        REASM["Tool-Call Reassembler"]
     end
 
-    subgraph LLM_LAYER["Local LLM Inference"]
-        OLLAMA["Ollama Server<br/>(OpenAI-Compatible /v1/chat/completions)"]
+    subgraph LLM_LAYER["Local LLM"]
+        OLLAMA["Ollama Server<br/>OpenAI-Compatible API"]
     end
 
-    subgraph TOOLS_LAYER["Hybrid Tool Execution Layer (tools.py)"]
-        DISC["Dynamic Tool Loader<br/>(load_all_tools + schema converter)"]
-        ROUTER{"Tool Router<br/>(run_tool)"}
+    subgraph TOOLS_LAYER["Hybrid Tool Router - tools.py"]
+        DISC["Dynamic Tool Loader<br/>load_all_tools"]
+        ROUTER{"run_tool Router"}
     end
 
-    subgraph MCP_LAYER["MCP Server Process (stdio IPC)"]
-        FASTMCP["mcp_servers/utility_server.py<br/>(FastMCP Server)"]
-        T1["get_current_time()"]
-        T2["get_user_city()"]
-        T3["get_city_weather(city)"]
-        WTTR["External API: wttr.in"]
+    subgraph MCP_LAYER["FastMCP Server - stdio"]
+        FASTMCP["utility_server.py"]
+        MTOOLS["get_current_time<br/>get_user_city<br/>get_city_weather"]
+        WTTR["wttr.in API"]
     end
 
-    subgraph RAG_LAYER["Local RAG Pipeline (rag.py)"]
-        SEARCH["search(query, top_k=3)"]
-        CHROMA[("ChromaDB PersistentClient<br/>(chroma_db/ • Cosine Space)")]
-        EMBED["Built-in ONNX Embedder<br/>(all-MiniLM-L6-v2)"]
-        KB[("knowledge_base/*.txt<br/>(7 Company Policy & Tech Docs)")]
+    subgraph RAG_LAYER["Local RAG - rag.py"]
+        SEARCH["search top_k=3"]
+        CHROMA[("ChromaDB<br/>chroma_db/")]
+        KB[("knowledge_base/*.txt")]
     end
 
-    subgraph PERSIST["Persistence, Logging & Evaluation"]
-        MEM["memory.py<br/>(Atomic .tmp -> os.replace + Validation)"]
+    subgraph PERSIST["Memory & Evals"]
+        MEM["memory.py<br/>Atomic JSON Save"]
         CHATS[("chats/*.json")]
-        LOG["utilities/utilities.py<br/>(DEBUG Trace Logger)"]
-        EVAL["eval_rag.py<br/>(Hit@1, Hit@3, MRR Benchmark)"]
+        EVAL["eval_rag.py<br/>Hit@1, Hit@3, MRR"]
     end
 
     U --> CMD
-    CMD -->|Normal Query| HIST
-    CMD -->|/chats, /resume| MEM
+    CMD -->|"Query"| HIST
+    CMD -->|"/chats, /resume"| MEM
     HIST --> LOOP
-    LOOP -->|messages + all_tools| OLLAMA
-    OLLAMA -->|Text Deltas| OUT
-    OLLAMA -->|Tool-Call Deltas| REASM
-    REASM -->|Structured tool_calls[]| ROUTER
+    LOOP -->|"messages + tools"| OLLAMA
+    OLLAMA -->|"Text Chunks"| OUT
+    OLLAMA -->|"Tool Deltas"| REASM
+    REASM -->|"Parsed Calls"| ROUTER
 
-    DISC -->|list_tools() at startup| FASTMCP
-    DISC -->|all_tools[]| LOOP
+    DISC -->|"list_tools"| FASTMCP
+    DISC -->|"All Schemas"| LOOP
 
-    ROUTER -->|MCP Tool| FASTMCP
-    FASTMCP --> T1
-    FASTMCP --> T2
-    FASTMCP --> T3 --> WTTR
+    ROUTER -->|"MCP Call"| FASTMCP
+    FASTMCP --> MTOOLS --> WTTR
 
-    ROUTER -->|Local Tool: search_knowledge_base| SEARCH
-    SEARCH --> EMBED --> CHROMA
-    KB -->|Chunked on first run| EMBED
+    ROUTER -->|"Local RAG"| SEARCH
+    SEARCH --> CHROMA
+    KB -->|"Indexed Once"| CHROMA
 
-    ROUTER -->|Tool Result -> role: tool| HIST
-    LOOP -->|Final Answer / MAX_STEPS| MEM --> CHATS
-    LOOP -.->|DEBUG=True| LOG
-    ROUTER -.->|DEBUG=True| LOG
-    EVAL -->|Tests 14 Ground-Truth Queries| SEARCH
+    ROUTER -->|"Tool Result"| HIST
+    LOOP -->|"Final Answer"| MEM --> CHATS
+    EVAL -->|"14 Test Queries"| SEARCH
 ```
 
 ---
 
 ### 2. Complete End-to-End Request Flow (Sequence Diagram)
 
-This diagram traces the exact lifecycle from app startup to a multi-step chained query (e.g., *"What is the weather in my city and what is our maternity leave policy?"*) and final disk persistence.
+This diagram traces the exact lifecycle from app startup to a multi-step chained query (*"What is the weather in my city and what is our maternity leave policy?"*) and final disk persistence.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
-    participant Agent as simp_ai.py (Agent Loop)
-    participant Tools as tools.py (Hybrid Router)
-    participant MCP as utility_server.py (FastMCP)
+    participant Agent as simp_ai.py
+    participant Tools as tools.py
+    participant MCP as utility_server.py
     participant RAG as rag.py (ChromaDB)
     participant LLM as Ollama LLM
-    participant Mem as memory.py (JSON Store)
+    participant Mem as memory.py
 
-    rect rgb(235, 245, 255)
-        Note over Agent,Mem: Phase 1: Startup, Indexing & Dynamic Tool Discovery
-        Agent->>RAG: Import rag -> init_vector_store()
-        alt chroma_db/ is empty
-            RAG->>RAG: Load 7 .txt files -> split by "\n\n" -> embed & persist 59 chunks
-        else chroma_db/ already indexed
-            RAG-->>Agent: Loaded 59 chunks from disk
-        end
-        Agent->>MCP: Open stdio connection (async with Client)
-        Agent->>Tools: load_all_tools(mcp_client)
-        Tools->>MCP: list_tools()
-        MCP-->>Tools: [get_current_time, get_user_city, get_city_weather]
-        Tools->>Tools: Convert MCP schemas -> OpenAI format + merge LOCAL_TOOLS
-        Tools-->>Agent: all_tools (4 tools) + mcp_tool_names (3 names)
-        Agent->>Mem: list_chats() -> offer to resume last session
-    end
+    Note over Agent,Mem: Phase 1 — Startup & Dynamic Tool Discovery
+    Agent->>RAG: init_vector_store()
+    RAG-->>Agent: Loaded 59 chunks from chroma_db/
+    Agent->>MCP: Connect over stdio (FastMCP Client)
+    Agent->>Tools: load_all_tools(mcp_client)
+    Tools->>MCP: list_tools()
+    MCP-->>Tools: get_current_time, get_user_city, get_city_weather
+    Tools-->>Agent: 4 tools ready (3 MCP + 1 local RAG)
+    Agent->>Mem: list_chats() -> offer to resume last chat
 
-    rect rgb(240, 255, 240)
-        Note over User,LLM: Phase 2: Multi-Step Streaming Agent Loop (up to MAX_STEPS = 5)
-        User->>Agent: "Weather in my city + maternity leave policy?"
-        Agent->>Agent: Append {role: "user", content: ...} to messages
+    Note over User,LLM: Phase 2 — Multi-Step Streaming Agent Loop (MAX_STEPS = 5)
+    User->>Agent: "Weather in my city + maternity leave policy?"
 
-        Note over Agent,LLM: Step 1 — Model discovers user's city first
-        Agent->>LLM: stream_chat(messages, all_tools)
-        LLM-->>Agent: Streamed tool_call: get_user_city()
-        Agent->>Agent: Append assistant message with tool_calls payload
-        Agent->>Tools: run_tool("get_user_city", {})
-        Tools->>MCP: call_tool("get_user_city", {})
-        MCP-->>Tools: "Bangalore"
-        Tools-->>Agent: Append {role: "tool", content: "Bangalore"}
+    Note over Agent,MCP: Step 1 — Find user's city via MCP
+    Agent->>LLM: stream_chat(messages, all_tools)
+    LLM-->>Agent: tool_call -> get_user_city()
+    Agent->>Tools: run_tool("get_user_city")
+    Tools->>MCP: call_tool("get_user_city")
+    MCP-->>Tools: "Bangalore"
+    Tools-->>Agent: Append tool result to messages
 
-        Note over Agent,RAG: Step 2 — Model chains weather (MCP) + policy lookup (Local RAG)
-        Agent->>LLM: stream_chat(messages, all_tools)
-        LLM-->>Agent: Streamed tool_calls: get_city_weather("Bangalore") & search_knowledge_base("maternity leave")
-        Agent->>Tools: run_tool("get_city_weather", {"city": "Bangalore"})
-        Tools->>MCP: call_tool("get_city_weather", {"city": "Bangalore"})
-        MCP-->>Tools: "Bangalore: 26°C"
-        Agent->>Tools: run_tool("search_knowledge_base", {"query": "maternity leave"})
-        Tools->>RAG: search("maternity leave", top_k=3)
-        RAG-->>Tools: Top 3 chunks + scores + metadata (leave_policy.txt #2)
-        Tools-->>Agent: Append both {role: "tool"} results to messages
+    Note over Agent,RAG: Step 2 — Chain weather (MCP) + policy search (ChromaDB)
+    Agent->>LLM: stream_chat(messages, all_tools)
+    LLM-->>Agent: tool_calls -> get_city_weather("Bangalore") & search_knowledge_base("maternity leave")
+    Agent->>Tools: run_tool("get_city_weather", city="Bangalore")
+    Tools->>MCP: call_tool("get_city_weather")
+    MCP-->>Tools: "Bangalore: 26°C"
+    Agent->>Tools: run_tool("search_knowledge_base", query="maternity leave")
+    Tools->>RAG: search("maternity leave", top_k=3)
+    RAG-->>Tools: Top 3 chunks + citation (leave_policy.txt #2)
+    Tools-->>Agent: Append both tool results to messages
 
-        Note over Agent,LLM: Step 3 — Final grounded answer
-        Agent->>LLM: stream_chat(messages, all_tools)
-        LLM-->>User: Streams tokens live ("Bangalore is 26°C. Maternity leave is 26 weeks (leave_policy.txt #2).")
-        LLM-->>Agent: tool_calls = [] -> break out of MAX_STEPS loop
-    end
+    Note over Agent,LLM: Step 3 — Stream final grounded answer
+    Agent->>LLM: stream_chat(messages, all_tools)
+    LLM-->>User: Streams cited answer live
+    LLM-->>Agent: No more tool calls -> break loop
 
-    rect rgb(255, 248, 235)
-        Note over Agent,Mem: Phase 3: Atomic Persistence
-        Agent->>Agent: Append final {role: "assistant", content: full_response}
-        Agent->>Mem: save_chat(chat_file_path, messages[1:])
-        Mem->>Mem: Write chats/<timestamp>.json.tmp -> os.replace() atomically
-        Mem-->>Agent: Return saved chat_file_path
-    end
+    Note over Agent,Mem: Phase 3 — Atomic Persistence
+    Agent->>Mem: save_chat(chat_file_path, messages)
+    Mem->>Mem: Write .tmp file -> os.replace() to chats/*.json
 ```
 
 ---
@@ -160,21 +137,24 @@ sequenceDiagram
 ### 3. RAG Indexing & Retrieval Flow
 
 ```mermaid
-flowchart LR
-    subgraph OFFLINE["Indexing Flow (Runs Once)"]
-        D1["knowledge_base/*.txt<br/>(7 Documents)"] --> D2["Paragraph Chunker<br/>(split on blank lines)"]
-        D2 --> D3["Attach Metadata<br/>(source, chunk_id)"]
-        D3 --> D4["Embed with<br/>all-MiniLM-L6-v2"]
+flowchart TB
+    subgraph OFFLINE["Offline Indexing (Runs Once)"]
+        direction LR
+        D1["knowledge_base/*.txt<br/>7 Docs"] --> D2["Paragraph Chunker<br/>split on blank lines"]
+        D2 --> D3["Metadata Tagging<br/>source + chunk_id"]
+        D3 --> D4["all-MiniLM-L6-v2<br/>Embeddings"]
         D4 --> DB[("ChromaDB<br/>chroma_db/")]
     end
 
-    subgraph ONLINE["Query Flow (Per Search Tool Call)"]
-        Q1["User Query"] --> Q2["Embed Query<br/>(same model)"]
-        Q2 --> Q3["Cosine Similarity Search<br/>(top_k = 3)"]
-        DB --> Q3
-        Q3 --> Q4["Format Cited Context<br/>(Source: file | Chunk ID: n)"]
-        Q4 --> Q5["Return to Agent Loop"]
+    subgraph ONLINE["Online Query (Per Search Tool Call)"]
+        direction LR
+        Q1["User Query"] --> Q2["Embed Query"]
+        Q2 --> Q3["Cosine Search<br/>top_k = 3"]
+        Q3 --> Q4["Format Citations<br/>Source + Chunk ID"]
+        Q4 --> Q5["Return to Agent"]
     end
+
+    DB -.-> Q3
 ```
 
 ---
